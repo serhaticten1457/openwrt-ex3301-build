@@ -39,6 +39,18 @@ jobs:
           git merge --no-edit pr25475
           echo "Merged PR #25475 branch pr25475"
 
+      - name: Fix duplicate read-only on factory partition
+        working-directory: openwrt
+        run: |
+          # Remove duplicate read-only from factory partition
+          # PR #25475 DTS already has read-only on factory partition
+          # Adding it again causes duplicate_property_names error
+          sed -i '/partition@74a0000/,/^[[:space:]]*};/{
+            /read-only;/d
+          }' target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
+          echo "Removed duplicate read-only from factory partition"
+          echo "---"
+          cat target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
 
       - name: Install build dependencies
         run: |
