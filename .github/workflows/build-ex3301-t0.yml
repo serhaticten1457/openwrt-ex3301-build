@@ -39,7 +39,34 @@ jobs:
           git merge --no-edit pr25475
           echo "Merged PR #25475 branch pr25475"
 
-      - name: Validate DTS with dtc before build
+      - name: Add rootfs_data partition for remaining flash (Kural 2 - Bellek)
+        working-directory: openwrt
+        run: |
+          # Add rootfs_data partition for remaining ~393 MB of 512 MB flash
+          # Kural 2: Donanım ve Bellek Güvenliği - tüm flash tanımlanmalı
+          sed -i '/partition@7520000/,/^[[:space:]]*};/{
+            /read-only;/a\\
+		partition@75e0000 {\\
+			label = "rootfs_data";\\
+			reg = <0x75e0000 0x18a20000>;\\
+			read-only;\\
+		};
+          }' target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
+          echo "Added rootfs_data partition for remaining flash"
+          echo "---"
+          grep -A5 "rootfs_data" target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
+
+      - name: Enable HIGHMEM for 512 MB RAM support (Kural 3 - Katı Tip)
+        working-directory: openwrt
+        run: |
+          # Enable CONFIG_HIGHMEM for 512 MB RAM support
+          # Kural 3: Katı Tip Güvenliği - 512MB RAM için highmem gerekli
+          echo "CONFIG_HIGHMEM=y" >> target/linux/econet/en751627/config-6.18
+          echo "Enabled CONFIG_HIGHMEM=y"
+          echo "---"
+          grep "CONFIG_HIGHMEM" target/linux/econet/en751627/config-6.18
+
+      - name: Validate DTS with dtc before build (Kural 8 - Şema Doğrulama)
         working-directory: openwrt
         run: |
           set -e
