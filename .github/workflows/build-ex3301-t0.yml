@@ -39,6 +39,17 @@ jobs:
           git merge --no-edit pr25475
           echo "Merged PR #25475 branch pr25475"
 
+      - name: Validate DTS with dtc before build
+        working-directory: openwrt
+        run: |
+          set -e
+          DTS_FILE="target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts"
+          echo "=== DTS Validation Started ==="
+          dtc -O dtb -Itarget/linux/econet/dts/ \
+            -o /tmp/ex3301-t0.dtb \
+            ${DTS_FILE}
+          echo "=== DTS Validation Passed ==="
+
       - name: Fix duplicate read-only on factory partition
         working-directory: openwrt
         run: |
