@@ -154,6 +154,14 @@ main() {
         code_openwrt=30
         code_factory=31
         ;;
+    zyxel,wx3100-t0)
+        part=$(part_named '"reservearea"')
+        offset_blocks=5
+        block_size=$((1024 * 128))
+        code_offset=4095
+        code_openwrt=30
+        code_factory=31
+        ;;
     dasan,h660gm-a-airtel|\
     dasan,h660gm-a-generic)
         # bootflag stored in dzs partition at offset 0x49

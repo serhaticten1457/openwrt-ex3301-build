@@ -19,4 +19,9 @@ huawei,hg2821t-u)
 	[ "$PHYNBR" -eq 0 ] && get_mac_ascii "$conffile" APMAC_5G > /sys${DEVPATH}/macaddress
 	[ "$PHYNBR" -eq 1 ] && get_mac_ascii "$conffile" APMAC > /sys${DEVPATH}/macaddress
 	;;
+zyxel,ex3301-t0)
+	lan_mac=$(mtd_get_mac_binary "bootloader" 0xff48)
+	[ -n "$lan_mac" ] && [ "$PHYNBR" -eq 0 ] && echo "$lan_mac" > /sys${DEVPATH}/macaddress
+	[ -n "$lan_mac" ] && [ "$PHYNBR" -eq 1 ] && echo "$(macaddr_add $lan_mac 1)" > /sys${DEVPATH}/macaddress
+	;;
 esac
