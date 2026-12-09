@@ -6,6 +6,8 @@ on:
     branches: [ main ]
     paths:
       - '.github/workflows/build-ex3301-t0.yml'
+      - 'openwrt/target/linux/econet/**'
+      - 'openwrt/package/kernel/econet-eth/**'
 
 permissions:
   contents: read
@@ -18,77 +20,8 @@ jobs:
     timeout-minutes: 120
 
     steps:
-      - name: Checkout OpenWrt main
+      - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          repository: openwrt/openwrt
-          path: openwrt
-          fetch-depth: 1
-
-      - name: Fetch and checkout PR #22945 (EX3301-T0 support)
-        working-directory: openwrt
-        run: |
-          git fetch origin pull/22945/head:ex3301
-          git checkout ex3301
-          echo "Checked out PR #22945 branch ex3301"
-
-      - name: Fetch and merge PR #25475 (Ethernet support)
-        working-directory: openwrt
-        run: |
-          git fetch origin pull/25475/head:pr25475
-          git merge --no-edit pr25475
-          echo "Merged PR #25475 branch pr25475"
-
-      - name: Add rootfs_data partition for remaining flash (Kural 2 - Bellek)
-        working-directory: openwrt
-        run: |
-          # Add rootfs_data partition for remaining ~393 MB of 512 MB flash
-          # Kural 2: Donanım ve Bellek Güvenliği - tüm flash tanımlanmalı
-          sed -i '/partition@7520000/,/^[[:space:]]*};/{
-            /read-only;/a\\
-		partition@75e0000 {\\
-			label = "rootfs_data";\\
-			reg = <0x75e0000 0x18a20000>;\\
-			read-only;\\
-		};
-          }' target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
-          echo "Added rootfs_data partition for remaining flash"
-          echo "---"
-          grep -A5 "rootfs_data" target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
-
-      - name: Enable HIGHMEM for 512 MB RAM support (Kural 3 - Katı Tip)
-        working-directory: openwrt
-        run: |
-          # Enable CONFIG_HIGHMEM for 512 MB RAM support
-          # Kural 3: Katı Tip Güvenliği - 512MB RAM için highmem gerekli
-          echo "CONFIG_HIGHMEM=y" >> target/linux/econet/en751627/config-6.18
-          echo "Enabled CONFIG_HIGHMEM=y"
-          echo "---"
-          grep "CONFIG_HIGHMEM" target/linux/econet/en751627/config-6.18
-
-      - name: Validate DTS with dtc before build (Kural 8 - Şema Doğrulama)
-        working-directory: openwrt
-        run: |
-          set -e
-          DTS_FILE="target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts"
-          echo "=== DTS Validation Started ==="
-          dtc -O dtb -Itarget/linux/econet/dts/ \
-            -o /tmp/ex3301-t0.dtb \
-            ${DTS_FILE}
-          echo "=== DTS Validation Passed ==="
-
-      - name: Fix duplicate read-only on factory partition
-        working-directory: openwrt
-        run: |
-          # Remove duplicate read-only from factory partition
-          # PR #25475 DTS already has read-only on factory partition
-          # Adding it again causes duplicate_property_names error
-          sed -i '/partition@74a0000/,/^[[:space:]]*};/{
-            /read-only;/d
-          }' target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
-          echo "Removed duplicate read-only from factory partition"
-          echo "---"
-          cat target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
 
       - name: Install build dependencies
         run: |
@@ -106,18 +39,12 @@ jobs:
       - name: Configure build (.config)
         working-directory: openwrt
         run: |
-          # List existing image and DTS files before configuring
-          echo "=== target/linux/econet/image/ ==="
-          ls -la target/linux/econet/image/ 2>/dev/null || echo "Directory does not exist"
-          echo "=== target/linux/econet/dts/ ==="
-          ls -la target/linux/econet/dts/ 2>/dev/null || echo "Directory does not exist"
-
-          # Manuel .config - make defconfig çalıştırılmadan doğrudan yaz
           cat > .config << 'EOF'
           CONFIG_TARGET_econet=y
           CONFIG_TARGET_econet_en751627=y
           CONFIG_TARGET_econet_en751627_DEVICE_zyxel_ex3301-t0=y
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_TARGET_ROOTFS_SQUASHFS=y
           CONFIG_PACKAGE_luci=y
           CONFIG_PACKAGE_luci-ssl=y
           CONFIG_PACKAGE_luci-app-firewall=y
@@ -127,7 +54,6 @@ jobs:
           CONFIG_PACKAGE_ethtool=y
           EOF
 
-          # Add missing PHY/PCI symbols to EcoNet kernel config files BEFORE defconfig to prevent syncconfig prompts
           for cfg in target/linux/econet/config-* target/linux/econet/en751627/config-*; do
             if [ -f "$cfg" ]; then
               echo "CONFIG_PHY_EN7528_PCIE=y" >> "$cfg"
@@ -137,17 +63,17 @@ jobs:
             fi
           done
 
-          # Run defconfig to expand defaults (pipe yes to prevent syncconfig prompts)
           yes "" | make defconfig
 
-          # Verify CONFIG_TARGET_econet_en751627_DEVICE_zyxel_ex3301-t0=y is still present AFTER defconfig
-          grep "CONFIG_TARGET_econet_en751627_DEVICE_zyxel_ex3301-t0=y" .config || {
-            echo "HATA: Profil seçilmedi, target/linux/econet/image/ icerigi:"
-            ls -la target/linux/econet/image/ 2>/dev/null || echo "Directory does not exist"
-            exit 1
-          }
-
-          echo "Config verified: CONFIG_TARGET_econet_en751627_DEVICE_zyxel_ex3301-t0=y is present"
+      - name: Validate DTS with dtc before build
+        working-directory: openwrt
+        run: |
+          set -e
+          DTS_FILE="target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts"
+          dtc -O dtb -Itarget/linux/econet/dts/ \
+            -o /tmp/ex3301-t0.dtb \
+            ${DTS_FILE}
+          echo "DTS Validation Passed"
 
       - name: Build OpenWrt
         working-directory: openwrt
@@ -160,14 +86,13 @@ jobs:
             exit 1
           fi
 
-      - name: Find initramfs image(s)
+      - name: Find all EX3301-T0 images
         working-directory: openwrt
         id: find_image
         run: |
-          IMAGES=$(find bin/targets/ -type f \( -name "*.bin" -o -name "*.itb" -o -name "*initramfs*" \) 2>/dev/null | grep 'ex3301-t0' | head -20)
+          IMAGES=$(find bin/targets/ -type f \( -name "*.bin" -o -name "*.trx" -o -name "*initramfs*" -o -name "*.itb" \) 2>/dev/null | grep 'ex3301-t0' | head -20)
           if [ -z "$IMAGES" ]; then
-            echo "No ex3301-t0 .bin/.itb/initramfs files found anywhere in bin/targets!"
-            echo "Searching all bin/targets..."
+            echo "No ex3301-t0 image files found!"
             find bin/targets -type f 2>/dev/null | head -50
             exit 1
           fi
@@ -177,10 +102,17 @@ jobs:
           echo "$IMAGES" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
 
-      - name: Upload initramfs artifacts
+      - name: Generate SHA256SUMS
+        working-directory: openwrt
+        run: |
+          cd bin/targets/
+          sha256sum $(find . -type f \( -name "*.bin" -o -name "*.trx" -o -name "*initramfs*" \) | grep 'ex3301-t0') > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload all artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: openwrt-ex3301-t0-initramfs
+          name: openwrt-ex3301-t0-images
           path: openwrt/bin/targets/
           retention-days: 30
 
