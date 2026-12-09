@@ -6,8 +6,7 @@ on:
     branches: [ main, build-32-real-firmware ]
     paths:
       - '.github/workflows/build-ex3301-t0.yml'
-      - 'openwrt/target/linux/econet/**'
-      - 'openwrt/package/kernel/econet-eth/**'
+      - 'patches/**'
 
 permissions:
   contents: read
@@ -25,17 +24,45 @@ jobs:
         with:
           path: build-repo
 
-      - name: Use local OpenWrt with applied changes
-        working-directory: build-repo
+      - name: Checkout OpenWrt main (upstream)
+        uses: actions/checkout@v4
+        with:
+          repository: openwrt/openwrt
+          path: openwrt
+          fetch-depth: 1
+
+      - name: Apply EX3301-T0 DTS and image changes
+        working-directory: openwrt
         run: |
-          # The openwrt directory already contains all upstream changes
-          ls -la openwrt/target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
-          ls -la openwrt/target/linux/econet/image/en751627.mk
-          ls -la openwrt/target/linux/econet/en751627/config-6.18
-          ls -la openwrt/package/kernel/econet-eth/patches/
+          # Copy updated DTS
+          cp ../build-repo/patches/openwrt/target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts \
+            target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
+
+          # Copy updated image Makefile
+          cp ../build-repo/patches/openwrt/target/linux/econet/image/en751627.mk \
+            target/linux/econet/image/en751627.mk
+
+          # Copy updated kernel config
+          cp ../build-repo/patches/openwrt/target/linux/econet/en751627/config-6.18 \
+            target/linux/econet/en751627/config-6.18
+
+          # Copy base-files
+          cp -r ../build-repo/patches/openwrt/target/linux/econet/base-files/* \
+            target/linux/econet/base-files/
+
+          # Copy econet-eth patches
+          mkdir -p package/kernel/econet-eth/patches
+          cp ../build-repo/patches/openwrt/package/kernel/econet-eth/patches/* \
+            package/kernel/econet-eth/patches/
+
+          # Copy kernel patches (916, 917)
+          cp ../build-repo/patches/openwrt/target/linux/econet/patches-6.18/916-net-dsa-mt7530-add-en751627-support.patch \
+            target/linux/econet/patches-6.18/
+          cp ../build-repo/patches/openwrt/target/linux/econet/patches-6.18/917-phy-mediatek-accept-mt7988-phy-at-addr-8-12.patch \
+            target/linux/econet/patches-6.18/
 
       - name: Install build dependencies
-        working-directory: build-repo/openwrt
+        working-directory: openwrt
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential clang flex bison g++ gawk coreutils \
@@ -43,13 +70,13 @@ jobs:
             python3 python3-full rsync unzip zlib1g-dev file wget ccache xsltproc
 
       - name: Download package feeds
-        working-directory: build-repo/openwrt
+        working-directory: openwrt
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
       - name: Configure build (.config)
-        working-directory: build-repo/openwrt
+        working-directory: openwrt
         run: |
           cat > .config << 'EOF'
           CONFIG_TARGET_econet=y
@@ -66,11 +93,10 @@ jobs:
           CONFIG_PACKAGE_ethtool=y
           EOF
 
-          # Don't override kernel configs - they're already correct in en751627/config-6.18
           yes "" | make defconfig
 
       - name: Validate DTS with dtc before build
-        working-directory: build-repo/openwrt
+        working-directory: openwrt
         run: |
           set -e
           DTS_FILE="target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts"
@@ -80,7 +106,7 @@ jobs:
           echo "DTS Validation Passed"
 
       - name: Build OpenWrt
-        working-directory: build-repo/openwrt
+        working-directory: openwrt
         run: |
           set -o pipefail
           make FORCE=1 -j$(nproc) V=s < /dev/null 2>&1 | tee build.log
@@ -91,7 +117,7 @@ jobs:
           fi
 
       - name: Find all EX3301-T0 images
-        working-directory: build-repo/openwrt
+        working-directory: openwrt
         id: find_image
         run: |
           IMAGES=$(find bin/targets/ -type f \( -name "*.bin" -o -name "*.trx" -o -name "*initramfs*" -o -name "*.itb" \) 2>/dev/null | grep 'ex3301-t0' | head -20)
@@ -107,7 +133,7 @@ jobs:
           echo "EOF" >> $GITHUB_OUTPUT
 
       - name: Generate SHA256SUMS
-        working-directory: build-repo/openwrt
+        working-directory: openwrt
         run: |
           cd bin/targets/
           sha256sum $(find . -type f \( -name "*.bin" -o -name "*.trx" -o -name "*initramfs*" \) | grep 'ex3301-t0') > SHA256SUMS
@@ -117,7 +143,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: openwrt-ex3301-t0-images
-          path: build-repo/openwrt/bin/targets/
+          path: openwrt/bin/targets/
           retention-days: 30
 
       - name: Upload build log
@@ -125,5 +151,5 @@ jobs:
         if: always()
         with:
           name: build-log
-          path: build-repo/openwrt/build.log
+          path: openwrt/build.log
           retention-days: 7
