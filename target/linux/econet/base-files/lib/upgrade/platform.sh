@@ -30,7 +30,7 @@ platform_check_image() {
 			dd bs=4 count=1 2>/dev/null)
 		[ "$kernel_magic" = "2RDH" ] && [ "$root_magic" = "hsqs" ] || {
 			echo "Invalid image: expected TRX kernel and SquashFS rootfs"
-			return 0
+			return 1
 		}
 		return 0
 		;;

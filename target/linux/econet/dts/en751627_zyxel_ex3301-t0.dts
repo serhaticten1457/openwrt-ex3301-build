@@ -19,7 +19,7 @@
 
 	memory@0 {
 		device_type = "memory";
-		reg = <0x00000000 0x20000000>;
+		reg = <0x00000000 0x10000000>;
 	};
 
 	chosen {
@@ -210,11 +210,6 @@
 		partition@7520000 {
 			label = "reservearea";
 			reg = <0x7520000 0xc0000>;
-		};
-
-		partition@75e0000 {
-			label = "rootfs_data";
-			reg = <0x75e0000 0x18a20000>;
 		};
 	};
 };
