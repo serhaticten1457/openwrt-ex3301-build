@@ -38,6 +38,12 @@ jobs:
           cp ../build-repo/patches/openwrt/target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts \
             target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
 
+          # Copy DTSI files needed for DTS compilation
+          cp ../build-repo/patches/openwrt/target/linux/econet/dts/en751627.dtsi \
+            target/linux/econet/dts/en751627.dtsi
+          cp ../build-repo/patches/openwrt/target/linux/econet/dts/en751221.dtsi \
+            target/linux/econet/dts/en751221.dtsi
+
           # Copy updated image Makefile
           cp ../build-repo/patches/openwrt/target/linux/econet/image/en751627.mk \
             target/linux/econet/image/en751627.mk
