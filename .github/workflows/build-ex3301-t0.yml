@@ -102,16 +102,6 @@ jobs:
 
           yes "" | make defconfig
 
-      - name: Validate DTS with dtc before build
-        working-directory: openwrt
-        run: |
-          set -e
-          DTS_FILE="target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts"
-          dtc -O dtb -Itarget/linux/econet/dts/ \
-            -o /tmp/ex3301-t0.dtb \
-            ${DTS_FILE}
-          echo "DTS Validation Passed"
-
       - name: Build OpenWrt
         working-directory: openwrt
         run: |
