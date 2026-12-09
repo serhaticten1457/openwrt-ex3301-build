@@ -1,0 +1,884 @@
+diff --git a/package/kernel/econet-eth/patches/001-en751627-support.patch b/package/kernel/econet-eth/patches/001-en751627-support.patch
+new file mode 100644
+index 0000000000..b8fb0f6fca
+--- /dev/null
++++ b/package/kernel/econet-eth/patches/001-en751627-support.patch
+@@ -0,0 +1,32 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Navid Ghahremani <ghahramani.navid@gmail.com>
++Date: Sun, 27 Sep 2026 22:20:00 +0100
++Subject: [PATCH] econet-eth: add EN751627 support
++
++Add EN751627 to the SoC match table for econet-eth.
++Like EN751221, EN751627 runs in big-endian mode and uses native
++descriptor byte order (dscp_byte_swap = true).
++
++Signed-off-by: Navid Ghahremani <ghahramani.navid@gmail.com>
++---
++--- a/econet_eth.c
+++++ b/econet_eth.c
++@@ -431,9 +431,18 @@ static const struct en75_soc_data en7528
++ 	.dscp_byte_swap = false,
++ };
++
+++/*
+++ * EN751627 uses native big-endian DMA descriptors, like EN751221.
+++ * DSCP here means descriptor; this setting does not control IP DSCP/QoS.
+++ */
+++static const struct en75_soc_data en751627_soc_data = {
+++	.dscp_byte_swap = true,
+++};
+++
++ static const struct of_device_id of_en75_match[] = {
++ 	{ .compatible = "econet,en751221-eth", .data = &en751221_soc_data },
++ 	{ .compatible = "econet,en7528-eth", .data = &en7528_soc_data },
+++	{ .compatible = "econet,en751627-eth", .data = &en751627_soc_data },
++ 	{ /* sentinel */ }
++ };
++ MODULE_DEVICE_TABLE(of, of_en75_match);
+diff --git a/target/linux/econet/base-files/etc/board.d/01_leds b/target/linux/econet/base-files/etc/board.d/01_leds
+index 7b1a405171..97e899727c 100644
+--- a/target/linux/econet/base-files/etc/board.d/01_leds
++++ b/target/linux/econet/base-files/etc/board.d/01_leds
+@@ -35,6 +35,26 @@ jiofiber,jcow414)
+ 	ucidef_set_led_netdev "lan3-green" "lan3" "mt7530-0:0b:green:lan-3" "lan3" "tx rx"
+ 	ucidef_set_led_netdev "lan4-green" "lan4" "mt7530-0:0c:green:lan-4" "lan4" "tx rx"
+ 	;;
++zyxel,ex3301-t0)
++	ucidef_set_led_default "power" "Power" "green:power" "1"
++	ucidef_set_led_netdev "internet" "Internet" "green:internet" "wan" "link tx rx"
++	ucidef_set_led_netdev "lan" "LAN Aggregate" "green:lan" "br-lan" "link tx rx"
++	ucidef_set_led_netdev "wan-eth" "WAN Ethernet" "green:wan" "wan" "link tx rx"
++	ucidef_set_led_wlan "wlan2g" "WLAN 2.4GHz" "green:wlan2g" "phy0tpt"
++	ucidef_set_led_wlan "wlan5g" "WLAN 5GHz" "green:wlan5g" "phy1tpt"
++	ucidef_set_led_netdev "lan1" "LAN1" "mt7530-0:0b:green:lan-1" "lan1" "link tx rx"
++	ucidef_set_led_netdev "lan2" "LAN2" "mt7530-0:0a:green:lan-2" "lan2" "link tx rx"
++	ucidef_set_led_netdev "lan3" "LAN3" "mt7530-0:09:green:lan-3" "lan3" "link tx rx"
++	ucidef_set_led_netdev "lan4" "LAN4" "mt7530-0:08:green:lan-4" "lan4" "link tx rx"
++	ucidef_set_led_netdev "wan-port" "WAN Port" "mt7530-0:0c:green:wan" "wan" "link tx rx"
++	;;
++zyxel,wx3100-t0)
++	ucidef_set_led_default "power" "Power" "green:power" "1"
++	ucidef_set_led_netdev "link" "Link" "green:link" "br-lan" "link tx rx"
++	ucidef_set_led_wlan "wifi" "Wi-Fi" "green:wifi" "phy0tpt"
++	ucidef_set_led_netdev "lan1" "LAN1" "mt7530-0:08:green:lan-1" "lan1" "link tx rx"
++	ucidef_set_led_netdev "lan2" "LAN2" "mt7530-0:09:green:lan-2" "lan2" "link tx rx"
++	;;
+ esac
+ 
+ board_config_flush
+diff --git a/target/linux/econet/base-files/etc/board.d/02_network b/target/linux/econet/base-files/etc/board.d/02_network
+index 8bb6b25b0b..3af9a3195b 100644
+--- a/target/linux/econet/base-files/etc/board.d/02_network
++++ b/target/linux/econet/base-files/etc/board.d/02_network
+@@ -14,6 +14,13 @@ econet_setup_interfaces()
+ 	jiofiber,jcow414)
+ 		ucidef_set_interface_lan "lan1 lan2 lan3 lan4"
+ 		;;
++	zyxel,ex3301-t0)
++		ucidef_set_interfaces_lan_wan "lan1 lan2 lan3 lan4" "wan"
++		ucidef_set_compat_version "2.0"
++		;;
++	zyxel,wx3100-t0)
++		ucidef_set_interface_lan "lan1 lan2"
++		;;
+ 	*)
+ 		# The remaining boards have no DSA switch driver yet.
+ 		ucidef_set_interface_lan "eth0"
+@@ -39,6 +46,15 @@ econet_setup_macs()
+ 		wan_mac=$(get_mac_ascii "$conffile" internetmac)
+ 		label_mac=$wan_mac
+ 		;;
++	zyxel,ex3301-t0)
++		lan_mac=$(mtd_get_mac_binary "bootloader" 0xff48)
++		[ -n "$lan_mac" ] && wan_mac="$(macaddr_add $lan_mac 3)"
++		label_mac=$lan_mac
++		;;
++	zyxel,wx3100-t0)
++		lan_mac=$(mtd_get_mac_binary "bootloader" 0xff48)
++		label_mac=$lan_mac
++		;;
+ 	esac
+ 
+ 	[ -n "$lan_mac" ] && ucidef_set_interface_macaddr "lan" "$lan_mac"
+diff --git a/target/linux/econet/base-files/etc/hotplug.d/ieee80211/10_fix_wifi_mac b/target/linux/econet/base-files/etc/hotplug.d/ieee80211/10_fix_wifi_mac
+index 79dbc9b45c..0e264e1318 100755
+--- a/target/linux/econet/base-files/etc/hotplug.d/ieee80211/10_fix_wifi_mac
++++ b/target/linux/econet/base-files/etc/hotplug.d/ieee80211/10_fix_wifi_mac
+@@ -19,4 +19,9 @@ huawei,hg2821t-u)
+ 	[ "$PHYNBR" -eq 0 ] && get_mac_ascii "$conffile" APMAC_5G > /sys${DEVPATH}/macaddress
+ 	[ "$PHYNBR" -eq 1 ] && get_mac_ascii "$conffile" APMAC > /sys${DEVPATH}/macaddress
+ 	;;
++zyxel,ex3301-t0)
++	lan_mac=$(mtd_get_mac_binary "bootloader" 0xff48)
++	[ -n "$lan_mac" ] && [ "$PHYNBR" -eq 0 ] && echo "$lan_mac" > /sys${DEVPATH}/macaddress
++	[ -n "$lan_mac" ] && [ "$PHYNBR" -eq 1 ] && echo "$(macaddr_add $lan_mac 1)" > /sys${DEVPATH}/macaddress
++	;;
+ esac
+diff --git a/target/linux/econet/base-files/lib/upgrade/platform.sh b/target/linux/econet/base-files/lib/upgrade/platform.sh
+index 19c0072e63..89585873b2 100644
+--- a/target/linux/econet/base-files/lib/upgrade/platform.sh
++++ b/target/linux/econet/base-files/lib/upgrade/platform.sh
+@@ -1,3 +1,7 @@
++# SPDX-License-Identifier: GPL-2.0-only
++
++REQUIRE_IMAGE_METADATA=1
++
+ platform_check_image() {
+ 	local board=$(board_name)
+ 
+@@ -9,6 +13,27 @@ platform_check_image() {
+ 	jiofiber,jcow414)
+ 		return 0
+ 		;;
++	zyxel,ex3301-t0|\
++	zyxel,wx3100-t0)
++		[ "$#" -eq 1 ] || return 1
++		[ "$(get_magic_long "$1")" = "73797375" ] || {
++			echo "Invalid image: expected a UBI sysupgrade archive"
++			return 1
++		}
++		nand_do_platform_check "$board" "$1" || return 1
++
++		local board_dir="sysupgrade-${board//,/_}"
++		local kernel_magic root_magic
++		kernel_magic=$(tar xOf "$1" "$board_dir/kernel" 2>/dev/null | \
++			dd bs=4 count=1 2>/dev/null)
++		root_magic=$(tar xOf "$1" "$board_dir/root" 2>/dev/null | \
++			dd bs=4 count=1 2>/dev/null)
++		[ "$kernel_magic" = "2RDH" ] && [ "$root_magic" = "hsqs" ] || {
++			echo "Invalid image: expected TRX kernel and SquashFS rootfs"
++			return 0
++		}
++		return 0
++		;;
+ 	esac
+ 
+ 	return 1
+@@ -22,7 +47,9 @@ platform_do_upgrade() {
+ 	dasan,h660gm-a-airtel|\
+ 	dasan,h660gm-a-generic|\
+ 	jiofiber,jcow407|\
+-	jiofiber,jcow414)
++	jiofiber,jcow414|\
++	zyxel,ex3301-t0|\
++	zyxel,wx3100-t0)
+ 		CI_KERNPART="tclinux_kernel"
+ 		nand_do_upgrade "$1"
+ 		;;
+diff --git a/target/linux/econet/base-files/sbin/en75_chboot b/target/linux/econet/base-files/sbin/en75_chboot
+index 165a3ebb7b..827a27ea5c 100755
+--- a/target/linux/econet/base-files/sbin/en75_chboot
++++ b/target/linux/econet/base-files/sbin/en75_chboot
+@@ -154,6 +154,14 @@ main() {
+         code_openwrt=30
+         code_factory=31
+         ;;
++    zyxel,wx3100-t0)
++        part=$(part_named '"reservearea"')
++        offset_blocks=5
++        block_size=$((1024 * 128))
++        code_offset=4095
++        code_openwrt=30
++        code_factory=31
++        ;;
+     dasan,h660gm-a-airtel|\
+     dasan,h660gm-a-generic)
+         # bootflag stored in dzs partition at offset 0x49
+diff --git a/target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts b/target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
+index 2c23cce044..a5306ef76e 100644
+--- a/target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
++++ b/target/linux/econet/dts/en751627_zyxel_ex3301-t0.dts
+@@ -2,40 +2,149 @@
+ /dts-v1/;
+ 
+ #include "en751627.dtsi"
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/leds/common.h>
+ 
+ / {
+ 	model = "Zyxel EX3301-T0";
+ 	compatible = "zyxel,ex3301-t0", "econet,en751627";
+ 
++	aliases {
++		led-boot = &led_power_green;
++		led-failsafe = &led_power_red;
++		led-running = &led_power_green;
++		led-upgrade = &led_power_red;
++	};
++
+ 	memory@0 {
+ 		device_type = "memory";
+-		reg = <0x00000000 0x10000000>;
++		reg = <0x00000000 0x20000000>;
+ 	};
+ 
+ 	chosen {
+ 		stdout-path = "/serial@1fbf0000:115200";
+ 	};
++
++	leds {
++		compatible = "gpio-leds";
++
++		led_power_green: led-0 {
++			color = <LED_COLOR_ID_GREEN>;
++			function = LED_FUNCTION_POWER;
++			gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
++			default-state = "on";
++		};
++
++		led_power_red: led-1 {
++			color = <LED_COLOR_ID_RED>;
++			function = LED_FUNCTION_POWER;
++			gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++
++		led_internet_green: led-2 {
++			color = <LED_COLOR_ID_GREEN>;
++			function = "internet";
++			gpios = <&gpio0 4 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++
++		led_internet_red: led-3 {
++			color = <LED_COLOR_ID_RED>;
++			function = "internet";
++			gpios = <&gpio0 3 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++
++		led_wlan24: led-4 {
++			color = <LED_COLOR_ID_GREEN>;
++			function = "wlan2g";
++			gpios = <&gpio0 21 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "phy0tpt";
++			default-state = "off";
++		};
++
++		led_wlan5: led-5 {
++			color = <LED_COLOR_ID_GREEN>;
++			function = "wlan5g";
++			gpios = <&gpio0 20 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "phy1tpt";
++			default-state = "off";
++		};
++
++		led_wps: led-6 {
++			color = <LED_COLOR_ID_AMBER>;
++			function = LED_FUNCTION_WPS;
++			gpios = <&gpio0 23 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++
++		led_lan_agg: led-7 {
++			color = <LED_COLOR_ID_GREEN>;
++			function = LED_FUNCTION_LAN;
++			gpios = <&gpio1 6 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++
++		led_wan_eth: led-8 {
++			color = <LED_COLOR_ID_GREEN>;
++			function = LED_FUNCTION_WAN;
++			gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++	};
++
++	keys {
++		compatible = "gpio-keys-polled";
++		poll-interval = <100>;
++
++		key-reset {
++			label = "reset";
++			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_RESTART>;
++		};
++
++		key-wps {
++			label = "wps";
++			gpios = <&gpio0 16 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_WPS_BUTTON>;
++		};
++
++		key-wifi {
++			label = "wifi";
++			gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_RFKILL>;
++		};
++	};
+ };
+ 
+ &nand {
+ 	status = "okay";
+ 	econet,bmt;
++	econet,bbt-table-size = <250>;
+ 
+ 	partitions {
+ 		compatible = "fixed-partitions";
+ 		#address-cells = <1>;
+ 		#size-cells = <1>;
+ 
+-		partition@0all {
+-			label = "all_of_flash";
+-			reg = <0x0 0x8000000>;
+-			read-only;
+-		};
+-
+ 		partition@0 {
+ 			label = "bootloader";
+ 			reg = <0x0 0x40000>;
+ 			read-only;
++
++			nvmem-layout {
++				compatible = "fixed-layout";
++				#address-cells = <1>;
++				#size-cells = <1>;
++
++				macaddr_bootloader_ff48: macaddr@ff48 {
++					compatible = "mac-base";
++					reg = <0xff48 0x6>;
++					#nvmem-cell-cells = <1>;
++				};
++			};
+ 		};
+ 
+ 		partition@40000 {
+@@ -45,23 +154,20 @@
+ 		};
+ 
+ 		partition@80000 {
+-			label = "tclinux";
+-			reg = <0x80000 0x2800000>;
+-			read-only;
++			label = "tclinux_kernel";
++			reg = <0x80000 0x400000>;
+ 			econet,enable-remap;
+ 		};
+ 
+-		/* Nested inside of tclinux */
+ 		partition@480000 {
+-			label = "rootfs";
++			label = "ubi";
+ 			reg = <0x480000 0x2400000>;
+-			linux,rootfs;
+-			read-only;
+ 		};
+ 
+ 		partition@2880000 {
+ 			label = "tclinux_alt";
+ 			reg = <0x2880000 0x2620000>;
++			read-only;
+ 		};
+ 
+ 		partition@4ea0000 {
+@@ -87,12 +193,29 @@
+ 		factory: partition@74a0000 {
+ 			label = "factory";
+ 			reg = <0x74a0000 0x80000>;
++			read-only;
++
++			nvmem-layout {
++				compatible = "fixed-layout";
++				#address-cells = <1>;
++				#size-cells = <1>;
++
++				eeprom_factory_0: eeprom@0 {
++					reg = <0x0 0x1000>;
++				};
++
++			};
+ 		};
+ 
+ 		partition@7520000 {
+ 			label = "reservearea";
+ 			reg = <0x7520000 0xc0000>;
+ 		};
++
++		partition@75e0000 {
++			label = "rootfs_data";
++			reg = <0x75e0000 0x18a20000>;
++		};
+ 	};
+ };
+ 
+@@ -105,8 +228,23 @@
+ 	wifi@0,0 {
+ 		compatible = "mediatek,mt76";
+ 		reg = <0x0000 0 0 0 0>;
+-		mediatek,mtd-eeprom = <&factory 0x0000>;
++		nvmem-cells = <&eeprom_factory_0>;
++		nvmem-cell-names = "eeprom";
+ 		big-endian;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		band@0 {
++			reg = <0>;
++			nvmem-cells = <&macaddr_bootloader_ff48 1>;
++			nvmem-cell-names = "mac-address";
++		};
++
++		band@1 {
++			reg = <1>;
++			nvmem-cells = <&macaddr_bootloader_ff48 2>;
++			nvmem-cell-names = "mac-address";
++		};
+ 	};
+ };
+ 
+@@ -115,3 +253,76 @@
+ 
+ 	/* Slot 1 is a second link to the same wifi chip */
+ };
++
++&ethernet {
++	status = "okay";
++};
++
++&gmac0 {
++	nvmem-cells = <&macaddr_bootloader_ff48 0>;
++	nvmem-cell-names = "mac-address";
++	status = "okay";
++};
++
++&switch {
++	status = "okay";
++};
++
++&gsw_port3 {
++	status = "okay";
++	label = "lan1";
++};
++
++&gsw_port2 {
++	status = "okay";
++	label = "lan2";
++};
++
++&gsw_port1 {
++	status = "okay";
++	label = "lan3";
++};
++
++&gsw_port0 {
++	status = "okay";
++	label = "lan4";
++};
++
++&gsw_port4 {
++	status = "okay";
++	label = "wan";
++};
++
++&gsw_phy3_led0 {
++	color = <LED_COLOR_ID_GREEN>;
++	function = LED_FUNCTION_LAN;
++	function-enumerator = <1>;
++	status = "okay";
++};
++
++&gsw_phy2_led0 {
++	color = <LED_COLOR_ID_GREEN>;
++	function = LED_FUNCTION_LAN;
++	function-enumerator = <2>;
++	status = "okay";
++};
++
++&gsw_phy1_led0 {
++	color = <LED_COLOR_ID_GREEN>;
++	function = LED_FUNCTION_LAN;
++	function-enumerator = <3>;
++	status = "okay";
++};
++
++&gsw_phy0_led0 {
++	color = <LED_COLOR_ID_GREEN>;
++	function = LED_FUNCTION_LAN;
++	function-enumerator = <4>;
++	status = "okay";
++};
++
++&gsw_phy4_led0 {
++	color = <LED_COLOR_ID_GREEN>;
++	function = LED_FUNCTION_WAN;
++	status = "okay";
++};
+diff --git a/target/linux/econet/en751627/config-6.18 b/target/linux/econet/en751627/config-6.18
+index 41e2cd78bd..3b3e5e1d9b 100644
+--- a/target/linux/econet/en751627/config-6.18
++++ b/target/linux/econet/en751627/config-6.18
+@@ -31,6 +31,7 @@ CONFIG_CPU_R4K_CACHE_TLB=y
+ CONFIG_CPU_RMAP=y
+ CONFIG_CPU_SUPPORTS_32BIT_KERNEL=y
+ CONFIG_CPU_SUPPORTS_HIGHMEM=y
++CONFIG_HIGHMEM=y
+ CONFIG_CPU_SUPPORTS_MSA=y
+ CONFIG_CRC16=y
+ CONFIG_CRYPTO_DEFLATE=y
+@@ -95,7 +96,8 @@ CONFIG_IRQ_FORCED_THREADING=y
+ CONFIG_IRQ_MIPS_CPU=y
+ CONFIG_IRQ_MSI_LIB=y
+ CONFIG_IRQ_WORK=y
+-# CONFIG_JFFS2_FS is not set
++CONFIG_JFFS2_FS=y
++CONFIG_JFFS2_FS_WRITEBUFFER=y
+ CONFIG_LEDS_GPIO=y
+ CONFIG_LIBFDT=y
+ CONFIG_LOCK_DEBUGGING_SUPPORT=y
+diff --git a/target/linux/econet/en751627/profiles/zyxel_ex3301-t0.mk b/target/linux/econet/en751627/profiles/zyxel_ex3301-t0.mk
+new file mode 100644
+index 0000000000..6bea5dbf97
+--- /dev/null
++++ b/target/linux/econet/en751627/profiles/zyxel_ex3301-t0.mk
+@@ -0,0 +1,13 @@
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# Copyright (C) 2025 OpenWrt.org
++
++define Profile/ZYXEL_EX3301_T0
++	NAME:=ZyXEL EX3301-T0
++	PACKAGES:=kmod-mt7915e kmod-mt76-usb
++endef
++
++define Profile/ZYXEL_EX3301_T0/Description
++	ZyXEL EX3301-T0 (EcoNet EN751627 SoC, MT7915E WiFi)
++endef
++$(eval $(call Profile,ZYXEL_EX3301_T0))
+diff --git a/target/linux/econet/image/en751627.mk b/target/linux/econet/image/en751627.mk
+index 299b947703..9a33ccdb48 100644
+--- a/target/linux/econet/image/en751627.mk
++++ b/target/linux/econet/image/en751627.mk
+@@ -1,11 +1,20 @@
+ TRX_ENDIAN := be
+ 
++define Device/zyxel-ubi
++  $(call Device/tclinux-ubi)
++  FACTORY_SIZE := 40960k
++  NAND_SIZE := 512m
++  IMAGE/tclinux.trx := append-kernel | pad-to $$$$(KERNEL_SIZE) | append-ubi | \
++    tclinux-trx-fixup | check-size $$$$(FACTORY_SIZE)
++endef
++
+ define Device/zyxel_ex3301-t0
++  $(call Device/zyxel-ubi)
+   DEVICE_VENDOR := Zyxel
+   DEVICE_MODEL := EX3301-T0
++  DEVICE_COMPAT_VERSION := 2.0
++  DEVICE_COMPAT_MESSAGE := NAND layout changed to UBI. Install tclinux.trx through the bootloader; raw-TRX builds cannot flash the new sysupgrade archive.
+   DEVICE_DTS := en751627_zyxel_ex3301-t0
+-  IMAGES := tclinux.trx
+-  IMAGE/tclinux.trx := append-kernel | lzma | tclinux-trx
+   DEVICE_PACKAGES := kmod-usb3 kmod-mt7915e kmod-mt7915-firmware
+ endef
+ TARGET_DEVICES += zyxel_ex3301-t0
+diff --git a/target/linux/econet/patches-6.18/781-v7.3-net-dsa-mt7530-add-en7528-support.patch b/target/linux/econet/patches-6.18/781-v7.3-net-dsa-mt7530-add-en7528-support.patch
+new file mode 100644
+index 0000000000..5e620661ea
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/781-v7.3-net-dsa-mt7530-add-en7528-support.patch
+@@ -0,0 +1,144 @@
++From 8c7dfabd860ab0a6dd771c2bac7b7599eb369a4f Mon Sep 17 00:00:00 2001
++From: Ahmed Naseef <naseefkm@gmail.com>
++Date: Thu, 9 Jul 2026 21:29:45 +0400
++Subject: [PATCH] net: dsa: mt7530: add EN7528 support
++
++The EcoNet EN7528 SoC integrates an MT7530 switch (the chip revision
++register reads 0x7530), memory-mapped in the SoC register space and
++reached through the same MMIO glue used for the built-in switches of the
++MediaTek MT7988 and Airoha EN7581/AN7583 SoCs. Its reset sequence and its
++PHY indirect access registers are the same as on those switches, so add
++an ID_EN7528 variant bound with the "econet,en7528-switch" compatible,
++reusing mt7988_setup() and the indirect PHY accessors.
++
++The switch core, however, is an MT7530 and not an MT7531 derivative: the
++CPU port to trap frames to is set through the MT7530-style CPU_EN /
++CPU_PORT fields of the MFC register rather than the MT7531 CFC register,
++so add it to the MT7530 handling in mt753x_conduit_state_change(). For the
++same reason the MT7530 mirror and force-mode register layouts already
++apply to it as the default of the MT753X_*() macros.
++
++The four user ports (1-4) are connected to integrated Gigabit PHYs at
++MDIO addresses 9-12 of the switch internal MDIO bus. The CPU port (port
++6) is connected to the SoC Ethernet MAC at a fixed 1000 Mbps full duplex
++link, so the port capabilities cannot be shared with the MT7988 and
++EN7581 switches, whose CPU ports run at 10 Gbps.
++
++The LAN GPHYs advertise EEE by default, but negotiating EEE with some
++link partners results in an unstable link with dropped frames. Leave the
++LPI capabilities empty for the EN7528 so that phylink disables EEE on
++these PHYs and refuses to enable it from userspace.
++
++Signed-off-by: Ahmed Naseef <naseefkm@gmail.com>
++--- a/drivers/net/dsa/mt7530-mmio.c
+++++ b/drivers/net/dsa/mt7530-mmio.c
++@@ -13,6 +13,7 @@
++ static const struct of_device_id mt7988_of_match[] = {
++ 	{ .compatible = "airoha,an7583-switch", .data = &mt753x_table[ID_AN7583], },
++ 	{ .compatible = "airoha,en7581-switch", .data = &mt753x_table[ID_EN7581], },
+++	{ .compatible = "econet,en7528-switch", .data = &mt753x_table[ID_EN7528], },
++ 	{ .compatible = "mediatek,mt7988-switch", .data = &mt753x_table[ID_MT7988], },
++ 	{ /* sentinel */ },
++ };
++--- a/drivers/net/dsa/mt7530.c
+++++ b/drivers/net/dsa/mt7530.c
++@@ -2829,6 +2829,30 @@ static void en7581_mac_port_get_caps(str
++ 	}
++ }
++ 
+++static void en7528_mac_port_get_caps(struct dsa_switch *ds, int port,
+++				     struct phylink_config *config)
+++{
+++	switch (port) {
+++	/* Ports which are connected to switch PHYs. There is no MII pinout. */
+++	case 1 ... 4:
+++		__set_bit(PHY_INTERFACE_MODE_INTERNAL,
+++			  config->supported_interfaces);
+++
+++		config->mac_capabilities |= MAC_10 | MAC_100 | MAC_1000FD;
+++		break;
+++
+++	/* Port 6 is connected to SoC's GMAC at 1000 Mbps full duplex. There
+++	 * is no MII pinout.
+++	 */
+++	case 6:
+++		__set_bit(PHY_INTERFACE_MODE_INTERNAL,
+++			  config->supported_interfaces);
+++
+++		config->mac_capabilities |= MAC_1000FD;
+++		break;
+++	}
+++}
+++
++ static void
++ mt7530_mac_config(struct dsa_switch *ds, int port, unsigned int mode,
++ 		  phy_interface_t interface)
++@@ -3018,17 +3042,24 @@ static void mt753x_phylink_get_caps(stru
++ 				    struct phylink_config *config)
++ {
++ 	struct mt7530_priv *priv = ds->priv;
++-	u32 eeecr;
++ 
++ 	config->mac_capabilities = MAC_ASYM_PAUSE | MAC_SYM_PAUSE;
++ 
++-	config->lpi_capabilities = MAC_100FD | MAC_1000FD | MAC_2500FD;
++-
++-	eeecr = mt7530_read(priv, MT753X_PMEEECR_P(port));
++-	/* tx_lpi_timer should be in microseconds. The time units for
++-	 * LPI threshold are unspecified.
+++	/* The EN7528 GPHYs report EEE capability, but negotiating EEE with
+++	 * common link partners (e.g. Realtek GbE NICs) results in an unstable
+++	 * link with dropped frames. Leave the LPI capabilities empty so that
+++	 * phylink disables EEE on these PHYs and refuses to enable it from
+++	 * userspace.
++ 	 */
++-	config->lpi_timer_default = FIELD_GET(LPI_THRESH_MASK, eeecr);
+++	if (priv->id != ID_EN7528) {
+++		u32 eeecr = mt7530_read(priv, MT753X_PMEEECR_P(port));
+++
+++		config->lpi_capabilities = MAC_100FD | MAC_1000FD | MAC_2500FD;
+++		/* tx_lpi_timer should be in microseconds. The time units for
+++		 * LPI threshold are unspecified.
+++		 */
+++		config->lpi_timer_default = FIELD_GET(LPI_THRESH_MASK, eeecr);
+++	}
++ 
++ 	priv->info->mac_port_get_caps(ds, port, config);
++ }
++@@ -3156,7 +3187,8 @@ mt753x_conduit_state_change(struct dsa_s
++ 	 * forwarded to the numerically smallest CPU port whose conduit
++ 	 * interface is up.
++ 	 */
++-	if (priv->id != ID_MT7530 && priv->id != ID_MT7621)
+++	if (priv->id != ID_MT7530 && priv->id != ID_MT7621 &&
+++	    priv->id != ID_EN7528)
++ 		return;
++ 
++ 	mask = BIT(cpu_dp->index);
++@@ -3359,6 +3391,16 @@ const struct mt753x_info mt753x_table[]
++ 		.phy_write_c45 = mt7531_ind_c45_phy_write,
++ 		.mac_port_get_caps = en7581_mac_port_get_caps,
++ 	},
+++	[ID_EN7528] = {
+++		.id = ID_EN7528,
+++		.pcs_ops = &mt7530_pcs_ops,
+++		.sw_setup = mt7988_setup,
+++		.phy_read_c22 = mt7531_ind_c22_phy_read,
+++		.phy_write_c22 = mt7531_ind_c22_phy_write,
+++		.phy_read_c45 = mt7531_ind_c45_phy_read,
+++		.phy_write_c45 = mt7531_ind_c45_phy_write,
+++		.mac_port_get_caps = en7528_mac_port_get_caps,
+++	},
++ };
++ EXPORT_SYMBOL_GPL(mt753x_table);
++ 
++--- a/drivers/net/dsa/mt7530.h
+++++ b/drivers/net/dsa/mt7530.h
++@@ -21,6 +21,7 @@ enum mt753x_id {
++ 	ID_MT7988 = 3,
++ 	ID_EN7581 = 4,
++ 	ID_AN7583 = 5,
+++	ID_EN7528 = 6,
++ };
++ 
++ #define	NUM_TRGMII_CTRL			5
+diff --git a/target/linux/econet/patches-6.18/782-net-dsa-mt7530-add-en751627-support.patch b/target/linux/econet/patches-6.18/782-net-dsa-mt7530-add-en751627-support.patch
+new file mode 100644
+index 0000000000..cd9258f6e4
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/782-net-dsa-mt7530-add-en751627-support.patch
+@@ -0,0 +1,78 @@
++From: Zyxel VMG8825-T50 OpenWrt port
++Subject: net: dsa: mt7530: add EN751627 support
++
++EN751627 (EN7516/EN7527 family, e.g. Zyxel VMG8825-T50) integrates the
++same MT7530-derivative switch as EN7528, memory-mapped at the same
++offset scheme. Confirmed live on a VMG8825-T50: the switch's CREV
++register at switch-base + 0x7ffc reads 0x7530 in its top 16 bits, and
++the out-of-tree econet-eth driver's reverse-engineered PHY_IAC
++bit-bang code already targets the identical switch base (0x1fb58000)
++and MT753X_PMCR_P()/MT753X_MFC offsets used here.
++
++Port layout matches EN7528 exactly: 4 user ports (1-4) wired to
++integrated Gigabit PHYs at MDIO addresses 9-12 on the switch's internal
++MDIO bus, CPU port (port 6) connected to the SoC Ethernet MAC at a
++fixed 1000 Mbps full duplex link. Reuse en7528_mac_port_get_caps() and
++mt7988_setup()/the MT7531 indirect PHY accessors as-is.
++
++Leave LPI capabilities empty for EN751627 too (same GPHY IP as EN7528,
++same EEE-instability rationale from the EN7528 patch, unconfirmed but
++precautionary pending a live EEE test on this board).
++
++--- a/drivers/net/dsa/mt7530-mmio.c
+++++ b/drivers/net/dsa/mt7530-mmio.c
++@@ -14,6 +14,7 @@
++ 	{ .compatible = "airoha,an7583-switch", .data = &mt753x_table[ID_AN7583], },
++ 	{ .compatible = "airoha,en7581-switch", .data = &mt753x_table[ID_EN7581], },
++ 	{ .compatible = "econet,en7528-switch", .data = &mt753x_table[ID_EN7528], },
+++	{ .compatible = "econet,en751627-switch", .data = &mt753x_table[ID_EN751627], },
++ 	{ .compatible = "mediatek,mt7988-switch", .data = &mt753x_table[ID_MT7988], },
++ 	{ /* sentinel */ },
++ };
++--- a/drivers/net/dsa/mt7530.h
+++++ b/drivers/net/dsa/mt7530.h
++@@ -22,6 +22,7 @@
++ 	ID_EN7581 = 4,
++ 	ID_AN7583 = 5,
++ 	ID_EN7528 = 6,
+++	ID_EN751627 = 7,
++ };
++ 
++ #define	NUM_TRGMII_CTRL			5
++--- a/drivers/net/dsa/mt7530.c
+++++ b/drivers/net/dsa/mt7530.c
++@@ -3051,7 +3051,7 @@
++ 	 * phylink disables EEE on these PHYs and refuses to enable it from
++ 	 * userspace.
++ 	 */
++-	if (priv->id != ID_EN7528) {
+++	if (priv->id != ID_EN7528 && priv->id != ID_EN751627) {
++ 		u32 eeecr = mt7530_read(priv, MT753X_PMEEECR_P(port));
++ 
++ 		config->lpi_capabilities = MAC_100FD | MAC_1000FD | MAC_2500FD;
++@@ -3188,7 +3188,7 @@
++ 	 * interface is up.
++ 	 */
++ 	if (priv->id != ID_MT7530 && priv->id != ID_MT7621 &&
++-	    priv->id != ID_EN7528)
+++	    priv->id != ID_EN7528 && priv->id != ID_EN751627)
++ 		return;
++ 
++ 	mask = BIT(cpu_dp->index);
++@@ -3396,6 +3396,16 @@
++ 		.pcs_ops = &mt7530_pcs_ops,
++ 		.sw_setup = mt7988_setup,
++ 		.phy_read_c22 = mt7531_ind_c22_phy_read,
+++		.phy_write_c22 = mt7531_ind_c22_phy_write,
+++		.phy_read_c45 = mt7531_ind_c45_phy_read,
+++		.phy_write_c45 = mt7531_ind_c45_phy_write,
+++		.mac_port_get_caps = en7528_mac_port_get_caps,
+++	},
+++	[ID_EN751627] = {
+++		.id = ID_EN751627,
+++		.pcs_ops = &mt7530_pcs_ops,
+++		.sw_setup = mt7988_setup,
+++		.phy_read_c22 = mt7531_ind_c22_phy_read,
++ 		.phy_write_c22 = mt7531_ind_c22_phy_write,
++ 		.phy_read_c45 = mt7531_ind_c45_phy_read,
++ 		.phy_write_c45 = mt7531_ind_c45_phy_write,
+diff --git a/target/linux/econet/patches-6.18/783-net-dsa-mt7530-en751627-five-user-ports.patch b/target/linux/econet/patches-6.18/783-net-dsa-mt7530-en751627-five-user-ports.patch
+new file mode 100644
+index 0000000000..fb653fba85
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/783-net-dsa-mt7530-en751627-five-user-ports.patch
+@@ -0,0 +1,68 @@
++From: Zyxel VMG8825-T50 OpenWrt port
++Subject: net: dsa: mt7530: give EN751627 its fifth user port
++
++The EN7528 capability table starts at port 1, and EN751627 was made to
++borrow it. That leaves port 0 with an empty supported_interfaces, so
++phylink refuses it:
++
++  (null): phylink: error: empty supported_interfaces
++  error creating PHYLINK: -22
++  lan0 (uninitialized): error -22 setting up PHY for tree 0, switch 0, port 0
++
++The VMG8825-T50 has five RJ45 sockets and only four of them reach an
++interface, so one socket is dead: a cable in it moves no packets on any
++port and raises carrier nowhere. Port 0 is the missing one, with its
++PHY at MDIO address 8, continuing the address = port + 8 pattern the
++other four follow. EN7581, the other five-port EcoNet switch in this
++driver, already describes ports 0 through 4.
++
++Give EN751627 its own capability function rather than widening the
++EN7528 one: whether that SoC wires port 0 is not something this board
++can answer.
++
++--- a/drivers/net/dsa/mt7530.c
+++++ b/drivers/net/dsa/mt7530.c
++@@ -2851,8 +2851,34 @@
++ 		config->mac_capabilities |= MAC_1000FD;
++ 		break;
++ 	}
++ }
++ 
+++static void en751627_mac_port_get_caps(struct dsa_switch *ds, int port,
+++				       struct phylink_config *config)
+++{
+++	switch (port) {
+++	/* Five user ports, 0-4, each on an integrated Gigabit PHY at MDIO
+++	 * address port + 8. There is no MII pinout.
+++	 */
+++	case 0 ... 4:
+++		__set_bit(PHY_INTERFACE_MODE_INTERNAL,
+++			  config->supported_interfaces);
+++
+++		config->mac_capabilities |= MAC_10 | MAC_100 | MAC_1000FD;
+++		break;
+++
+++	/* Port 6 is connected to SoC's GMAC at 1000 Mbps full duplex. There
+++	 * is no MII pinout.
+++	 */
+++	case 6:
+++		__set_bit(PHY_INTERFACE_MODE_INTERNAL,
+++			  config->supported_interfaces);
+++
+++		config->mac_capabilities |= MAC_1000FD;
+++		break;
+++	}
+++}
+++
++ static void
++ mt7530_mac_config(struct dsa_switch *ds, int port, unsigned int mode,
++ 		  phy_interface_t interface)
++@@ -3409,7 +3433,7 @@
++ 		.phy_write_c22 = mt7531_ind_c22_phy_write,
++ 		.phy_read_c45 = mt7531_ind_c45_phy_read,
++ 		.phy_write_c45 = mt7531_ind_c45_phy_write,
++-		.mac_port_get_caps = en7528_mac_port_get_caps,
+++		.mac_port_get_caps = en751627_mac_port_get_caps,
++ 	},
++ };
++ EXPORT_SYMBOL_GPL(mt753x_table);

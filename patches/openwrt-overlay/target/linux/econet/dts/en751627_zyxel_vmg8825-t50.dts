@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+/dts-v1/;
+
+#include "en751627.dtsi"
+#include "en751627_zyxel_vmg8825-t50-mt7615-eeprom.dtsi"
+
+/ {
+	model = "Zyxel VMG8825-T50";
+	compatible = "zyxel,vmg8825-t50", "econet,en751627";
+
+	memory@0 {
+		device_type = "memory";
+		/*
+		 * OEM bootlog reports 512MB DRAM, but the vendor kernel only
+		 * mapped ~432MB (rest reserved for its own use, reason
+		 * unknown -- vendor software choice or genuinely
+		 * hardware/bootloader-reserved). Bumped from the original
+		 * conservative 256MB to 448MB (0x1c000000): the smaller of
+		 * the two previously-untried candidates, only ~16MB past the
+		 * vendor's own proven-working ~432MB rather than the full,
+		 * untested 512MB. UNTESTED ON REAL HARDWARE -- verify via a
+		 * netboot session (bldr-patch/netboot.py) before trusting
+		 * this for a real flash.
+		 */
+		reg = <0x00000000 0x1c000000>;
+	};
+
+	chosen {
+		stdout-path = "/serial@1fbf0000:115200";
+		/* rootfs is UBI-formatted (see image/en751627.mk); kernel
+		 * auto-attaches by MTD partition label since zloader has no
+		 * UBI awareness of its own. Partition is named "ubi", NOT
+		 * "rootfs": a legacy OpenWrt hack (hack-6.18/420-mtd-support-
+		 * OpenWrt-s-MTD_ROOTFS_ROOT_DEV.patch) claims ROOT_DEV as raw
+		 * mtdblock for any MTD partition literally named "rootfs"
+		 * before UBI attaches, starving pending-6.18/493's correct
+		 * "set ROOT_DEV to ubiblock rootfs volume" logic (which only
+		 * fires if ROOT_DEV is still unset). The UBI *volume* inside
+		 * (created by ubinize-image.sh) is still named "rootfs", so
+		 * 493 still matches and sets root to /dev/ubiblockN_0 -- as
+		 * long as nothing claimed ROOT_DEV first. Same pattern as
+		 * en751221_huawei_hg2821t-u.dts (rootfs_a/rootfs_b labels).
+		 *
+		 * A SECOND, independent UBI instance is attached on the
+		 * separate "rootfs_data" MTD partition (see the partition
+		 * node further down -- the misc/reservearea tail, not the
+		 * "wwan" partition, which was too small to hold a UBIFS
+		 * volume at all). This is where the writable overlay volume
+		 * lives. "ubi" (tclinux) stays a STATIC, read-only
+		 * squashfs-only UBI image with no dynamic/autoresize volume
+		 * of its own, so its raw bytes never change after flashing --
+		 * the OEM bootloader's whole-partition boot-time checksum on
+		 * tclinux therefore stays valid forever, which is what makes
+		 * an unattended coldboot possible once the bootloader is also
+		 * patched (see BOOTLOADER-PATCH.md). fstools' mount_root
+		 * finds the "rootfs_data" UBI volume by name across ALL
+		 * attached UBI instances, not just the one carrying "rootfs"
+		 * -- this split-partition pattern is an established OpenWrt
+		 * technique, not novel to this board.
+		 */
+		bootargs = "ubi.mtd=ubi ubi.mtd=rootfs_data";
+	};
+};
+
+&nand {
+	status = "okay";
+	econet,bmt;
+
+	/*
+	 * Winbond W25M02GV = 2Gb / 256MiB SPI NAND (SLC).
+	 *
+	 * Layout below is CONFIRMED from the OEM boot capture ("Creating 13
+	 * MTD partitions", see the comment above partition@3880000) and
+	 * matches the OEM mtdparts string on the OpenWrt wiki:
+	 *   0[bootloader],0[romfile],56M[tclinux],-[tclinux_slave],
+	 *   1M[wwan],4M[data],1M[rom-d],118M[misc]
+	 * These offsets are properties of this firmware/bootloader build
+	 * (factory NAND layout), not of one physical unit -- see
+	 * install-guide/README.md's precondition section. Still worth a
+	 * sanity check against your own device's `cat /proc/mtd` /
+	 * `dmesg | grep -i -E 'mtd|partition|nand'` before flashing, as
+	 * confirmation that your unit matches that precondition.
+	 */
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		partition@0all {
+			label = "all_of_flash";
+			reg = <0x0 0x10000000>;	/* full 256MiB */
+			read-only;
+		};
+
+		bootloader_part: partition@0 {
+			label = "bootloader";
+			reg = <0x0 0x40000>;
+			/* Deliberately NOT read-only here: needed so a booted OpenWrt
+			 * userspace can nandwrite your own patched zloader stage2
+			 * here (RSA+CRC-compare bypass patch, see BOOTLOADER-PATCH.md
+			 * and bldr-patch/patch_stage2_{rsa,crc}_bypass.py -- no
+			 * prebuilt bootloader binary ships in this repo, you build
+			 * your own from your own dump). ONLY ever written
+			 * deliberately, from a booted shell, with a pre-write
+			 * backup + post-write readback/md5 verify -- see
+			 * install-guide/README.md §5a/§7 before touching this.
+			 *
+			 * This is the base ("unlocked") device build, used to apply
+			 * that one patch. Once it's applied, reflash the "-locked"
+			 * device variant (en751627_zyxel_vmg8825-t50-locked.dts)
+			 * instead, which overrides this node back to read-only --
+			 * see install-guide/README.md §7a.
+			 */
+			/*
+			 * The board-info block near the end of stage1 holds the
+			 * vendor and model strings, the serial number, and this
+			 * unit's factory MAC. It is the only copy of the MAC on
+			 * the chip -- romfile, rom-d and reservearea were read
+			 * byte for byte and have none -- so without it the
+			 * ethernet driver falls back to a random address and the
+			 * router asks for a new DHCP lease on every boot.
+			 *
+			 * Read live from each unit's own flash rather than baked
+			 * into this shared .dts, for the same reason as the WiFi
+			 * calibration below: it is per-device data.
+			 */
+			nvmem-layout {
+				compatible = "fixed-layout";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				macaddr_bootloader_ff48: macaddr@ff48 {
+					reg = <0xff48 0x6>;
+				};
+			};
+		};
+
+		partition@40000 {
+			label = "romfile";
+			reg = <0x40000 0x40000>;
+			read-only;
+		};
+
+		partition@80000 {
+			label = "tclinux";
+			reg = <0x80000 0x3800000>;	/* 56MiB image slot */
+			/*
+			 * Writable, because this is the slot sysupgrade has to
+			 * land in (see base-files/lib/upgrade/platform.sh). It
+			 * was read-only while there was no upgrade path at all
+			 * and the only way to write it was by hand; that just
+			 * meant flashing needed a throwaway build with the flag
+			 * taken out again.
+			 *
+			 * Nothing writes here at runtime: the overlay is a
+			 * separate UBI on "rootfs_data", so these bytes stay
+			 * static between upgrades and the era header's checksum
+			 * keeps matching, which is what the bootloader checks on
+			 * a cold boot.
+			 */
+			econet,enable-remap;
+		};
+
+		/* Nested rootfs inside tclinux: UBI image (squashfs + ubifs
+		 * overlay volume), NOT a raw squashfs -- must stay writable
+		 * for UBI's dynamic rootfs_data volume to persist changes.
+		 * Label deliberately NOT "rootfs" -- see chosen/bootargs
+		 * comment above. */
+		partition@480000 {
+			label = "ubi";
+			reg = <0x480000 0x3400000>;
+		};
+
+		/*
+		 * Offsets below are CONFIRMED from the OEM boot capture
+		 * (oem_boot_capture.log, "Creating 13 MTD partitions"):
+		 *   0x0080000-0x3880000 tclinux (main, above)
+		 *   0x3880000-0x6ee0000 tclinux_slave  (OEM firmware = our recovery)
+		 *   0x6ee0000-0x6fe0000 wwan   (1M)
+		 *   0x6fe0000-0x73e0000 data   (4M)
+		 *   0x73e0000-0x74e0000 rom-d  (1M)
+		 *   0x74e0000-0xeae0000 reservearea (WiFi CALDATA + OEM F-Secure
+		 *     "misc"; total size 0x7600000 = 118MiB, matches OEM's own
+		 *     "118M[misc]" mtdparts string EXACTLY. Split below into a
+		 *     read-only "reservearea" (caldata + F-Secure, untouched)
+		 *     and a writable "rootfs_data" tail (OpenWrt overlay).)
+		 */
+
+		/* OEM firmware slot -- keep untouched, this is our zloader recovery */
+		partition@3880000 {
+			label = "tclinux_slave";
+			reg = <0x3880000 0x3660000>;
+			read-only;
+		};
+
+		partition@6ee0000 {
+			label = "wwan";
+			reg = <0x6ee0000 0x100000>;
+		};
+
+		partition@6fe0000 {
+			label = "data";
+			reg = <0x6fe0000 0x400000>;
+		};
+
+		partition@73e0000 {
+			label = "rom-d";
+			reg = <0x73e0000 0x100000>;
+		};
+
+		/*
+		 * This partition was long assumed (via an OEM log reference,
+		 * never content-verified) to hold WiFi calibration
+		 * (CALDATA_default.bin) at offset 0x0. It doesn't: the whole
+		 * 0x2400000 region is OEM F-Secure "SENSE SDK" filesystem
+		 * data start to finish (deleted/unlinked JFFS2 markers,
+		 * sense.* scripts) -- there is no WiFi caldata anywhere in
+		 * this partition. See the WiFi section below for how that's
+		 * handled instead (MT7615E cards don't need it here). Kept
+		 * read-only and untouched regardless, since it's still live
+		 * OEM security-scan data -- only the confirmed-empty tail
+		 * beyond it (the "rootfs_data" partition node right after)
+		 * was repurposed for OpenWrt's overlay.
+		 */
+		factory: partition@74e0000 {
+			label = "reservearea";
+			reg = <0x74e0000 0x2400000>;
+			read-only;
+		};
+
+		/*
+		 * The unused tail of the OEM "reservearea"/"misc" partition,
+		 * repurposed for OpenWrt's writable overlay. Confirmed 100%
+		 * erased (0xFF) from here through the end of "reservearea"
+		 * (0xeae0000) -- well clear of both the WiFi caldata region
+		 * and the OEM F-Secure data (first ~36MiB of "reservearea"
+		 * above). The much smaller "wwan" partition (1MiB) was
+		 * considered first but rejected: UBIFS needs at least 17 LEBs
+		 * (~2.1MiB) to mount at all, so it could never have worked
+		 * regardless of tuning. This partition (82MiB) is comfortably
+		 * above that floor. UBI-formatted, attached as a SECOND,
+		 * independent UBI instance from tclinux's own (see
+		 * chosen/bootargs above) holding only the "rootfs_data"
+		 * volume -- kept OUT of tclinux's own UBI so tclinux's raw
+		 * bytes stay static forever after flashing (needed for the
+		 * OEM bootloader's boot-time whole-partition checksum on
+		 * tclinux to stay valid, see BOOTLOADER-PATCH.md).
+		 */
+		partition@98e0000 {
+			label = "rootfs_data";
+			reg = <0x98e0000 0x5200000>;
+		};
+
+		/*
+		 * Newly-discovered tail of the 256MiB chip, past the end of
+		 * "misc"/reservearea (0xeae0000) -- see the WiFi comment below
+		 * for how it was found. Holds two real, per-radio, per-UNIT
+		 * MT7615 calibration structures (19880 bytes each, 128KiB
+		 * apart). Deliberately read via nvmem-cells below instead of
+		 * copying the bytes into the devicetree: this data is specific
+		 * to the one physical router it was dumped from (it embeds a
+		 * real MAC address and per-chain TX trim values), so baking it
+		 * into the shared .dts would ship THAT ONE unit's calibration
+		 * to every device flashed with this image. Reading it live
+		 * from each unit's own flash at this offset is the correct,
+		 * per-device-safe approach -- same nvmem-cells pattern already
+		 * used by en751221_tplink_archer-vr1200v-v2.dts in this same
+		 * tree. Only a 256KiB slice is mapped; the remaining ~20.75MiB
+		 * of this tail stays unmapped/unused.
+		 */
+		partition@eae0000 {
+			label = "wifi-caldata";
+			reg = <0xeae0000 0x40000>;
+			read-only;
+
+			nvmem-layout {
+				compatible = "fixed-layout";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				eeprom_radio0: eeprom@0 {
+					reg = <0x0 0x4da8>;
+				};
+
+				eeprom_radio1: eeprom@20000 {
+					reg = <0x20000 0x4da8>;
+				};
+			};
+		};
+	};
+};
+
+/*
+ * WiFi: OEM wiki lists MediaTek MT7615 (Wi-Fi 5, dual-band), PCIe-attached
+ * (ra0-ra3 / rai0-rai3 in the vendor log). The EN751627 exposes two PCIe
+ * links to the same chip, same as the EX3301-T0 reference board.
+ *
+ * CORRECTION: this unit DOES have real per-radio factory calibration in
+ * flash -- it was just never at any offset previously checked. `&factory
+ * 0x0000` and cfg_manager's fallback at partition-relative offset 0x9000
+ * do land in OEM F-Secure "SENSE SDK" data as documented before, but
+ * that's only true of the first ~36MiB of the "misc"/reservearea
+ * partition. The OEM boot log's "Creating 13 MTD partitions" was never
+ * fully accounted for (only 8 partitions are named/sized in our notes) --
+ * the ~21MiB tail of the 256MiB chip, past the end of "misc" (0xeae0000
+ * onward), was never carved into a DT partition or scanned at all. A raw
+ * byte-signature scan of the full NAND dump found two valid, distinct,
+ * populated MT7615 eeprom structures right there (0x0eae0000 and
+ * 0x0eb00000, 128KiB apart -- one per radio); see the new
+ * "wifi-caldata" partition above.
+ *
+ * FIX: each radio reads its OWN calibration live from flash at boot via
+ * nvmem-cells (see "wifi-caldata"/nvmem-layout above), NOT a static
+ * mediatek,eeprom-data blob. A static blob would bake THIS ONE unit's
+ * dumped bytes (including a real, per-unit MAC address) into every image
+ * built from this .dts, which would be wrong for anyone else's hardware.
+ * mt76_get_of_eeprom() (drivers/net/wireless/mediatek/mt76/eeprom.c)
+ * checks for an inline `mediatek,eeprom-data` property FIRST, before ever
+ * trying mtd/nvmem, so the two are mutually exclusive by construction --
+ * this device must not carry an inline blob. Both radios still get an
+ * explicit local-mac-address override (unchanged from before), so the
+ * MAC embedded in each unit's own eeprom data is never actually used.
+ * Same nvmem-cells pattern already used by
+ * en751221_tplink_archer-vr1200v-v2.dts in this tree.
+ *
+ * UNTESTED ON REAL HARDWARE YET -- verify iwinfo txpowerlist / actual
+ * signal strength against the previous generic-blob baseline. The
+ * generic-blob include above is left in place, unreferenced, as a manual
+ * fallback: if a given unit's flash at this offset ever reads back
+ * empty/invalid, swap that radio's node back to
+ * `mediatek,eeprom-data = /bits/ 8 <MT7615_GENERIC_EEPROM>;` (removing
+ * its nvmem-cells property) rather than relying on any automatic
+ * runtime fallback -- there isn't one.
+ */
+&pcie0 {
+	status = "okay";
+};
+
+&slot0 {
+	status = "okay";
+
+	wifi@0,0 {
+		compatible = "mediatek,mt76";
+		reg = <0x0000 0 0 0 0>;
+		big-endian;
+		local-mac-address = [AA BB CC DD EE 10];
+		nvmem-cells = <&eeprom_radio0>;
+		nvmem-cell-names = "eeprom";
+	};
+};
+
+&pcie1 {
+	status = "okay";
+
+	/* Second link to the same wifi chip */
+};
+
+&slot1 {
+	status = "okay";
+
+	wifi@0,0 {
+		compatible = "mediatek,mt76";
+		reg = <0x0000 0 0 0 0>;
+		big-endian;
+		local-mac-address = [AA BB CC DD EE 11];
+		nvmem-cells = <&eeprom_radio1>;
+		nvmem-cell-names = "eeprom";
+	};
+};
+
+/*
+ * Ethernet bring-up.
+ *
+ * LAN1-4 now go through the on-die MT7530-class DSA `switch` (see
+ * en751627.dtsi) instead of the old econet-eth PHY_IAC bit-bang hack --
+ * gmac0 is just the switch's CPU port uplink. CONFIRMED on hardware
+ * 2026-09-20: clean boot (no panic), mt7530-mmio probes, lan1-4 DSA
+ * netdevs present, lan3 (cable connected) negotiated 1Gbps/Full with
+ * live RX/TX traffic through br-lan -- DSA wiring verified working.
+ *
+ * gmac1 (ETHWAN) is unchanged and still UNVERIFIED on hardware -- it sits
+ * outside the switch on a standalone external PHY chip that the
+ * econet-eth driver never initializes in software (see en751627.dtsi).
+ * Test with a cable in the dedicated ETHWAN port specifically (not
+ * LAN1-4). If the "nas10" interface (eth1) doesn't come up / pass
+ * traffic, the WAN PHY likely needs a GPIO reset line released or actual
+ * MDIO init that this driver doesn't do -- no schematic/GPIO info for
+ * this found in device-research yet.
+ */
+&gmac0 {
+	status = "okay";
+
+	/*
+	 * The switch uplink, so this is the address the whole LAN side is
+	 * built on. Taken from the bootloader's board-info block (see the
+	 * "bootloader" partition above) instead of being left to
+	 * eth_hw_addr_random(), which handed out a different MAC on every
+	 * boot. If the nvmem provider is not up yet the driver gets
+	 * -EPROBE_DEFER and is retried, so there is no race to lose.
+	 *
+	 * board.d/02_network reads the same byte range for the lan and wan
+	 * uci interfaces, giving wan the next address up.
+	 */
+	nvmem-cells = <&macaddr_bootloader_ff48>;
+	nvmem-cell-names = "mac-address";
+};
+
+&gmac1 {
+	status = "okay";
+};
+
+&switch {
+	status = "okay";
+};
+
+&gsw_port0 {
+	/*
+	 * The sockets are wired in physical order, port 0 at the USB end
+	 * through port 4 at the blue socket, while the case counts the LAN
+	 * sockets the other way -- away from the blue one. So the labels run
+	 * backwards against the port numbers. Measured a socket at a time,
+	 * cable in hand; all five forward 937 Mbit/s through the PPE.
+	 */
+	label = "lan4";
+	status = "okay";
+};
+
+&gsw_port1 {
+	label = "lan3";
+	status = "okay";
+};
+
+&gsw_port2 {
+	label = "lan2";
+	status = "okay";
+};
+
+&gsw_port3 {
+	label = "lan1";
+	status = "okay";
+};
+
+&gsw_port4 {
+	/* The blue socket, printed WAN. */
+	label = "wan";
+	status = "okay";
+};

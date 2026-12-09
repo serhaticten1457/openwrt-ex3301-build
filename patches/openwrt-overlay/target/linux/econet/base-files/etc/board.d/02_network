@@ -1,0 +1,78 @@
+. /lib/functions/system.sh
+. /lib/functions/uci-defaults.sh
+. /lib/functions/econet.sh
+
+econet_setup_interfaces()
+{
+	local board="$1"
+
+	case "$board" in
+	zyxel,vmg8825-t50)
+		# Four LAN sockets on switch ports 3 down to 0 -- the case
+		# counts them away from the blue socket, so the labels run
+		# backwards against the port numbers -- and the blue socket,
+		# printed WAN, on port 4.
+		ucidef_set_interface_lan "lan1 lan2 lan3 lan4"
+		ucidef_set_interface_wan "wan" "dhcp"
+		;;
+	dasan,h660gm-a-airtel|\
+	dasan,h660gm-a-generic|\
+	econet,en7528-generic|\
+	jiofiber,jcow407|\
+	jiofiber,jcow414)
+		ucidef_set_interface_lan "lan1 lan2 lan3 lan4"
+		;;
+	*)
+		# The remaining boards have no DSA switch driver yet.
+		ucidef_set_interface_lan "eth0"
+		;;
+	esac
+}
+
+econet_setup_macs()
+{
+	local board="$1"
+	local lan_mac=""
+	local wan_mac=""
+	local label_mac=""
+
+	case "$board" in
+	zyxel,vmg8825-t50)
+		# The factory MAC lives in the bootloader's board-info block, at
+		# offset 0xff48 (65352) of the "bootloader" partition -- the same
+		# block that carries the model string and the serial number. It is
+		# the only copy on the device: the romfile, rom-d and reservearea
+		# partitions were searched byte by byte and hold no MAC at all.
+		# Without it the driver falls back to eth_hw_addr_random(), so the
+		# router asks for a fresh DHCP lease on every single boot.
+		#
+		# One address is stored, not two. The WAN socket gets the next one
+		# up, the way the vendor firmware hands out its block.
+		lan_mac="$(mtd_get_mac_binary bootloader 65352)"
+		[ -n "$lan_mac" ] && wan_mac="$(macaddr_add $lan_mac 1)"
+		label_mac=$lan_mac
+		;;
+	chinamobile,gs3101)
+		wan_mac="$(get_mac_gs3101)"
+		[ -n "$wan_mac" ] && lan_mac="$(macaddr_add $wan_mac 1)"
+		;;
+	huawei,hg2821t-u)
+		local conffile="/tmp/configuration_a/factory.conf"
+		lan_mac=$(get_mac_ascii "$conffile" brmac)
+		wan_mac=$(get_mac_ascii "$conffile" internetmac)
+		label_mac=$wan_mac
+		;;
+	esac
+
+	[ -n "$lan_mac" ] && ucidef_set_interface_macaddr "lan" "$lan_mac"
+	[ -n "$wan_mac" ] && ucidef_set_interface_macaddr "wan" "$wan_mac"
+	[ -n "$label_mac" ] && ucidef_set_label_macaddr "$label_mac"
+}
+
+board_config_update
+board=$(board_name)
+econet_setup_interfaces $board
+econet_setup_macs $board
+board_config_flush
+
+exit 0
